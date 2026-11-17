@@ -232,6 +232,9 @@ impl Binding {
                 }
             }
         }
+        for x in &mut self.foreign_statics {
+            x.vis = ::syn::parse_quote!(pub(crate));
+        }
         for x in &mut self.foreign_functions {
             x.vis = ::syn::parse_quote!(pub(crate));
         }
@@ -366,7 +369,7 @@ impl ::quote::ToTokens for Binding {
         self.foreign_statics.iter().for_each(|x| x.to_tokens(&mut foreign));
         self.foreign_functions.iter().for_each(|x| x.to_tokens(&mut foreign));
         t.extend(::quote::quote! {
-            pub(crate) mod functions {
+            pub(crate) mod foreign {
                 use super::*;
                 unsafe extern "C" {
                     #foreign
@@ -428,8 +431,14 @@ impl ::quote::ToTokens for BindingEnum {
     }
 }
 
-impl std::fmt::Display for Binding {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        ::quote::ToTokens::into_token_stream(self).fmt(f)
+impl ::core::fmt::Display for Binding {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        let cwrappers = ::syn::parse_file(include_str!("./cwrappers.rs"))
+            .unwrap()
+            .items;
+        (::quote::quote! {
+            #self
+            #(#cwrappers)*
+        }).fmt(f)
     }
 }

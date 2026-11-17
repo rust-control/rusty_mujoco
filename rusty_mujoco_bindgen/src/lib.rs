@@ -1,5 +1,7 @@
 mod binding;
 mod layers;
+#[allow(unused /* embedded in binding file */)]
+mod cwrappers;
 
 pub fn bindgen(
     include_dir: impl AsRef<std::path::Path>,
@@ -16,7 +18,7 @@ pub fn bindgen(
     std::fs::create_dir_all(out_mod_dir)?;
 
     let b = binding::Binding::new(include_dir)?;
-    let traits = layers::traits_layer(&b, "super::raw", "super::functions");
+    let traits = layers::traits_layer(&b, "super::raw");
     let accessors = layers::accessors_layer(&b, "super::raw");
     let functions = layers::functions_layer(&b, "super::raw");
 
@@ -35,7 +37,9 @@ pub fn bindgen(
     std::fs::write(out_mod_dir.join("functions.rs"), functions.to_string())?;
 
     if std::process::Command::new("rustfmt")
-        .args(["mod.rs", "traits.rs", "accessors.rs", "raw.rs", "functions.rs"].map(|f| out_mod_dir.join(f)))
+        .args([
+            "mod.rs", "traits.rs", "accessors.rs", "raw.rs", "functions.rs"
+        ].map(|f| out_mod_dir.join(f)))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
