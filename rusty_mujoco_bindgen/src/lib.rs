@@ -16,7 +16,7 @@ pub fn bindgen(
     std::fs::create_dir_all(out_mod_dir)?;
 
     let b = binding::Binding::new(include_dir)?;
-    let traits = layers::traits_layer(&b, "super::raw");
+    let traits = layers::traits_layer(&b, "super::raw", "super::functions");
     let accessors = layers::accessors_layer(&b, "super::raw");
     let functions = layers::functions_layer(&b, "super::raw");
 
