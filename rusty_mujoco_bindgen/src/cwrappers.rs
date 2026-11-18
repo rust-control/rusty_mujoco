@@ -1,4 +1,5 @@
-/// A same-memory-layout wrapper of `[::core::ffi::c_char; N]`.
+/// A same-memory-layout wrapper of `[::core::ffi::c_char; N]`,
+/// i.e., null-terminated or `N`-bytes C string with fixed capacity `N` on stack.
 #[repr(transparent)]
 pub struct CArrayStr<const N: usize>([::core::ffi::c_char; N]);
 
@@ -31,7 +32,9 @@ impl<const N: usize> CArrayStr<N> {
 
     #[inline]
     pub fn len(&self) -> usize {
-        self.0.iter().position(|&c| c == 0).unwrap_or(self.0.len())
+        self.0.iter()
+            .position(|&c| c == '\0' as ::core::ffi::c_char)
+            .unwrap_or(self.0.len())
     }
 
     pub fn from_ascii(chars: [char; N]) -> Option<Self> {
@@ -67,6 +70,21 @@ pub struct CPtrStr(*const ::core::ffi::c_char);
 impl ::core::default::Default for CPtrStr {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl CPtrStr {
+    pub(crate) fn as_ptr(&self) -> *const ::core::ffi::c_char {
+        self.0
+    }
+    pub(crate) fn as_ptr_mut(&self) -> *mut ::core::ffi::c_char {
+        self.0.cast_mut()
+    }
+    pub(crate) fn from_ptr(ptr: *const ::core::ffi::c_char) -> Self {
+        Self(ptr)
+    }
+    pub(crate) fn from_ptr_mut(ptr: *mut ::core::ffi::c_char) -> Self {
+        Self(ptr)
     }
 }
 
@@ -113,6 +131,7 @@ impl CPtrStr {
 
     pub fn with<T>(mut s: String, mut f: impl FnMut(Self) -> T) -> Option<T> {
         s.push('\0');
+        s.shrink_to_fit();
         let s = ::std::ffi::CString::from_vec_with_nul(s.into_bytes()).ok()?;
         let t = f(Self(s.as_ptr()));
         drop(s);
@@ -127,6 +146,7 @@ impl CPtrStr {
         for i in 0..s.len() {
             let mut s = ::core::mem::take(&mut s[i]);
             s.push('\0');
+            s.shrink_to_fit();
             let s = ::std::ffi::CString::from_vec_with_nul(s.into_bytes()).ok()?;
             sn[i].write(Self(s.as_ptr()));
         }
@@ -158,6 +178,7 @@ impl CPtrStrList {
         self.0.is_null()
     }
 
+    #[inline]
     pub fn len(&self) -> usize {
         let (mut p, mut n) = (self.0, 0);
         while !p.is_null() {
@@ -167,6 +188,7 @@ impl CPtrStrList {
         n
     }
 
+    #[inline]
     pub fn get(&self, index: usize) -> Option<&CPtrStr> {
         // SAFETY: Here `self.0.add(index)` is non-null by the way construction
         (index < self.len()).then(|| unsafe { &*self.0.add(index) })
@@ -192,5 +214,51 @@ impl CPtrStrList {
         let t = f(Self(v.as_ptr()));
         drop(v);
         Some(t)
+    }
+}
+
+/// A same-memory-layout wrapper of `::core::option::Option<unsafe extern "C" fn() -> T>`.
+pub struct CFn0Ptr<T>(::core::option::Option<unsafe extern "C" fn() -> T>);
+/// A same-memory-layout wrapper of `::core::option::Option<unsafe extern "C" fn(A) -> T>`.
+pub struct CFn1Ptr<A, T>(::core::option::Option<unsafe extern "C" fn(A) -> T>);
+/// A same-memory-layout wrapper of `::core::option::Option<unsafe extern "C" fn(A, B) -> T>`.
+pub struct CFn2Ptr<A, B, T>(::core::option::Option<unsafe extern "C" fn(A, B) -> T>);
+/// A same-memory-layout wrapper of `::core::option::Option<unsafe extern "C" fn(A, B, C) -> T>`.
+pub struct CFn3Ptr<A, B, C, T>(::core::option::Option<unsafe extern "C" fn(A, B, C) -> T>);
+
+impl<T> CFn0Ptr<T> {
+    /// `Err(())` if internal function pointer is null.
+    pub fn call(&self) -> ::core::result::Result<T, ()> {
+        self.0
+            .as_ref()
+            .map(|f| unsafe { f() })
+            .ok_or(())
+    }
+}
+impl<A, T> CFn1Ptr<A, T> {
+    /// `Err(())` if internal function pointer is null.
+    pub fn call(&self, arg: A) -> ::core::result::Result<T, ()> {
+        self.0
+            .as_ref()
+            .map(|f| unsafe { f(arg) })
+            .ok_or(())
+    }
+}
+impl<A, B, T> CFn2Ptr<A, B, T> {
+    /// `Err(())` if internal function pointer is null.
+    pub fn call(&self, arg1: A, arg2: B) -> ::core::result::Result<T, ()> {
+        self.0
+            .as_ref()
+            .map(|f| unsafe { f(arg1, arg2) })
+            .ok_or(())
+    }
+}
+impl<A, B, C, T> CFn3Ptr<A, B, C, T> {
+    /// `Err(())` if internal function pointer is null.
+    pub fn call(&self, arg1: A, arg2: B, arg3: C) -> ::core::result::Result<T, ()> {
+        self.0
+            .as_ref()
+            .map(|f| unsafe { f(arg1, arg2, arg3) })
+            .ok_or(())
     }
 }
