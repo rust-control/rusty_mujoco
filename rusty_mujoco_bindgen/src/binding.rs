@@ -288,56 +288,139 @@ impl Binding {
                     Self(ptr)
                 }
             }
-        };
 
-        let wrap_type = |t: &mut ::syn::Type| {
-            /* `::core::option::Option<unsafe extern "C" fn...>` to `CPtr{n}Fn` */
-            if let ::syn::Type::Path(::syn::TypePath { path, .. }) = t {
-                if let Some(p) = path.segments.last() && p.ident == "Option" {
-                    if let ::syn::PathArguments::AngleBracketed(a) = &p.arguments && a.args.len() == 1 {
-                        if let ::syn::GenericArgument::Type(::syn::Type::FnPtr(f)) = a.args.last().unwrap() {
-                             if f.abi.as_ref().is_some_and(|x| x.name.as_ref()
-                                .is_some_and(|x| x.value() == "C")
-                             ) {
-                                 let out = &f.output;
-                                 match f.inputs.len() {
-                                     0 => {
-                                         *t = ::syn::parse_quote!(CFn0Ptr<#out>);
-                                     }
-                                     1 => {
-                                         let a = &f.inputs.iter().nth(0).unwrap().ty;
-                                         *t = ::syn::parse_quote!(CFn1Ptr<#a, #out>);
-                                     }
-                                     2 => {
-                                         let (a, b) = (
-                                             &f.inputs.iter().nth(0).unwrap().ty,
-                                             &f.inputs.iter().nth(1).unwrap().ty,
-                                         );
-                                         *t = ::syn::parse_quote!(CFn1Ptr<#a, #b, #out>);
-                                     }
-                                     3 => {
-                                         let (a, b, c) = (
-                                             &f.inputs.iter().nth(0).unwrap().ty,
-                                             &f.inputs.iter().nth(1).unwrap().ty,
-                                             &f.inputs.iter().nth(2).unwrap().ty,
-                                         );
-                                         *t = ::syn::parse_quote!(CFn1Ptr<#a, #b, #c, #out>);
-                                     }
-                                     _ => unimplemented!("unexpected 4 or more argument in extern \"C\" fn: `{}`", t.to_token_stream())
-                                 }
-                             }
-                        }
-                    }
+            pub struct MjVFS(*mut mjVFS);
+            impl ::core::ops::Drop for MjVFS {
+                fn drop(&mut self) {
+                    unsafe { mj_deleteVFS(self.0); }
                 }
             }
-            /* `*mut/const ::core::ffi::c_char` to `CPtrStr` */
-            /* `*mut/const *mut/const ::core::ffi::c_char` to `CPtrStrList` */
-            /* `[::core::ffi::c_char; {N}]` to `CArrayStr<{N}>` */
-            /* `[[::core::ffi::c_char; {N}]; {M}]` to `[CArrayStr<{N}>; {M}]` */
+            impl ::core::default::Default for MjVFS {
+                fn default() -> Self {
+                    let ptr = ::core::ptr::null_mut();
+                    unsafe { mj_defaultVFS(ptr); }
+                    Self(ptr)
+                }
+            }
+
+            pub struct MjModel(*mut mjModel);
+            impl ::core::ops::Drop for MjModel {
+                fn drop(&mut self) {
+                    unsafe { mj_deleteModel(self.0); }
+                }
+            }
+            impl ::core::clone::Clone for MjModel {
+                fn clone(&self) -> Self {
+                    let ptr = ::core::ptr::null_mut();
+                    unsafe { mj_copyModel(ptr, self.0.cast()); }
+                    Self(ptr)
+                }
+            }
+
+            pub struct MjData(*mut mjData);
+            impl ::core::ops::Drop for MjData {
+                fn drop(&mut self) {
+                    unsafe { mj_deleteData(self.0); }
+                }
+            }
+
+            pub struct MjSpec(*mut mjSpec);
+            impl ::core::ops::Drop for MjSpec {
+                fn drop(&mut self) {
+                    unsafe { mj_deleteSpec(self.0); }
+                }
+            }
+            impl ::core::clone::Clone for MjSpec {
+                fn clone(&self) -> Self {
+                    let ptr = unsafe { mj_copySpec(self.0.cast()) };
+                    Self(ptr)
+                }
+            }
+
+            pub struct MjvScene(*mut mjvScene);
+            impl ::core::ops::Drop for MjvScene {
+                fn drop(&mut self) {
+                    unsafe { mjv_freeScene(self.0); }
+                }
+            }
+
+            pub struct MjrContext(*mut mjrContext);
+            impl ::core::ops::Drop for MjrContext {
+                fn drop(&mut self) {
+                    unsafe { mjr_freeContext(self.0); }
+                }
+            }
+        };
+
+        let wrap_type = |t: &mut ::syn::Type, is_fnarg: bool| {
+            match t {
+                ::syn::Type::Path(::syn::TypePath { path, .. }) => {
+                    /* `::core::option::Option<unsafe extern "C" fn...>` to `CPtr{n}Fn` */
+                    if let Some(p) = path.segments.last() && p.ident == "Option" {
+                        if let ::syn::PathArguments::AngleBracketed(a) = &p.arguments && a.args.len() == 1 {
+                            if let ::syn::GenericArgument::Type(::syn::Type::FnPtr(f)) = a.args.last().unwrap() {
+                                 if f.abi.as_ref().is_some_and(|x| x.name.as_ref()
+                                    .is_some_and(|x| x.value() == "C")
+                                 ) {
+                                     let out = &f.output;
+                                     match f.inputs.len() {
+                                         0 => {
+                                             *t = ::syn::parse_quote!(CFn0Ptr<#out>);
+                                         }
+                                         1 => {
+                                             let a = &f.inputs.iter().nth(0).unwrap().ty;
+                                             *t = ::syn::parse_quote!(CFn1Ptr<#a, #out>);
+                                         }
+                                         2 => {
+                                             let (a, b) = (
+                                                 &f.inputs.iter().nth(0).unwrap().ty,
+                                                 &f.inputs.iter().nth(1).unwrap().ty,
+                                             );
+                                             *t = ::syn::parse_quote!(CFn1Ptr<#a, #b, #out>);
+                                         }
+                                         3 => {
+                                             let (a, b, c) = (
+                                                 &f.inputs.iter().nth(0).unwrap().ty,
+                                                 &f.inputs.iter().nth(1).unwrap().ty,
+                                                 &f.inputs.iter().nth(2).unwrap().ty,
+                                             );
+                                             *t = ::syn::parse_quote!(CFn1Ptr<#a, #b, #c, #out>);
+                                         }
+                                         _ => unimplemented!("unexpected 4 or more argument in extern \"C\" fn: `{}`", t.to_token_stream())
+                                     }
+                                 }
+                            }
+                        }
+                    }
+                    
+                    /* wrap to mjptrwrappers */
+                }
+                ::syn::Type::Ptr(::syn::TypePtr { elem, mutability, .. }) => match &**elem {
+                    /* `*mut/const *mut/const ::core::ffi::c_char` to `CPtrStrList` */
+                    ::syn::Type::Ptr(::syn::TypePtr { elem, mutability: m2, .. }) => {
+                        assert!(!is_fnarg);
+                    }
+                    /* `*mut/const ::core::ffi::c_char` to `CPtrStr` (&mut _ if is_fnarg) */
+                    _ => {
+
+                    }
+                }
+                ::syn::Type::Array(::syn::TypeArray { elem, len, .. }) => match &**elem {
+                    /* `[[::core::ffi::c_char; {N}]; {M}]` to `[CArrayStr<{N}>; {M}]` */
+                    ::syn::Type::Array(::syn::TypeArray { elem, len: l2, .. }) => {
+
+                    }
+                    /* `[::core::ffi::c_char; {N}]` to `CArrayStr<{N}>` */
+                    _ => {
+
+                    }
+                }
+                _ => ()
+            }
         };
 
         for x in &mut self.typealiases {
-            wrap_type(&mut *x.ty);
+            wrap_type(&mut *x.ty, false);
         }
         for x in &mut self.unions {
             if x.ident.to_string().contains("__bindgen_ty_") {
@@ -367,12 +450,7 @@ impl Binding {
                 if ty_str.contains("__bindgen_ty_") {
                     f.ty = ::syn::parse_str(&ty_str.replace("__bindgen_ty_", "")).unwrap();
                 }
-                if f.ident.to_string().ends_with("id")
-                    || (matches!(f.ty, ::syn::Type::Ptr(_)) && !ty_str.ends_with("c_void"))
-                    || ty_str.contains("unsafe extern")
-                    || ty_str.contains("c_char")
-                {
-                }
+                wrap_type(&mut f.ty, false);
             }
         }
         for x in &mut self.enums {
@@ -432,7 +510,7 @@ impl Binding {
                 ::syn::Item::Const(x) => this.constants.push(x),
                 ::syn::Item::Type(x) => this.typealiases.push(x),
                 ::syn::Item::Union(x) => this.unions.push(x),
-                ::syn::Item::Struct(x) => this.dispatch_syn_item_struct(x, stack),
+                ::syn::Item::Struct(x) => this.parse_syn_item_struct(x, stack),
                 ::syn::Item::ForeignMod(f) => for fitem in f.items {
                     match fitem {
                         ::syn::ForeignItem::Fn(x) => this.foreign_functions.push(BindingForeignFn {
@@ -457,7 +535,7 @@ impl Binding {
         Ok(this)
     }
 
-    fn dispatch_syn_item_struct(&mut self, s: ::syn::ItemStruct, stack: &mut Vec<::syn::Item>) {
+    fn parse_syn_item_struct(&mut self, s: ::syn::ItemStruct, stack: &mut Vec<::syn::Item>) {
         use ::quote::ToTokens;
 
         let pop_impl_t = |t: &::syn::Ident, stack: &mut Vec<syn::Item>| -> ::syn::ItemImpl {

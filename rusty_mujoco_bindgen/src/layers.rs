@@ -83,7 +83,7 @@ pub fn traits_layer(binding: &Binding, raw_mod_path: &str) -> ::quote::__private
                 impl_drop(&x.ident, "mjv_freeScene"),
             ]),
             "mjrContext" => t.extend([
-                impl_drop(&x.ident, "mjrContext"),
+                impl_drop(&x.ident, "mjr_freeContext"),
             ]),
             _ => ()
         }
