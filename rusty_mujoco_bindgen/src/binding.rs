@@ -392,17 +392,20 @@ impl Binding {
                             }
                         }
                     }
-                    
-                    /* wrap to mjptrwrappers */
                 }
                 ::syn::Type::Ptr(::syn::TypePtr { elem, mutability, .. }) => match &**elem {
                     /* `*mut/const *mut/const ::core::ffi::c_char` to `CPtrStrList` */
                     ::syn::Type::Ptr(::syn::TypePtr { elem, mutability: m2, .. }) => {
                         assert!(!is_fnarg);
                     }
-                    /* `*mut/const ::core::ffi::c_char` to `CPtrStr` (&mut _ if is_fnarg) */
+                    /* `*mut/const ::core::ffi::c_char` to `CPtrStr` (&/&mut _ if is_fnarg) */
+                    /* and pointers to mj_ptr_wrappers (&/&mut if is_fnarg) */
                     _ => {
-
+                        let maybe_ref = is_fnarg.then_some(match mutability {
+                            ::syn::PointerMutability::Mut(_) => ::quote::quote!(&mut),
+                            ::syn::PointerMutability::Const(_) => ::quote::quote!(&),
+                        });
+                        
                     }
                 }
                 ::syn::Type::Array(::syn::TypeArray { elem, len, .. }) => match &**elem {

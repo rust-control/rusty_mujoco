@@ -3,19 +3,6 @@ use crate::binding::*;
 pub fn traits_layer(binding: &Binding, raw_mod_path: &str) -> ::quote::__private::TokenStream {
     let raw_mod_path: ::syn::Path = ::syn::parse_str(raw_mod_path).unwrap();
 
-    let impl_drop = |ty: &::syn::Ident, dropper: &'static str| {
-        let dropper = ::quote::format_ident!("{dropper}");
-        ::quote::quote! {
-            impl ::core::ops::Drop for #raw_mod_path::#ty {
-                fn drop(&mut self) {
-                    // SAFETY: A Rust reference is a valid pointer.
-                    unsafe {
-                        #raw_mod_path::foreign::#dropper(self);
-                    }
-                }
-            }
-        }
-    };
     let impl_default = |ty: &::syn::Ident, defaultsetter: &'static str| {
         let defaultsetter = ::quote::format_ident!("{defaultsetter}");
         ::quote::quote! {
@@ -35,10 +22,6 @@ pub fn traits_layer(binding: &Binding, raw_mod_path: &str) -> ::quote::__private
     let mut t = ::quote::__private::TokenStream::new();
     for x in &binding.structs {
         match &*x.ident.to_string() {
-            "mjVFS" => t.extend([
-                impl_drop(&x.ident, "mj_deleteVFS"),
-                impl_default(&x.ident, "mj_defaultVFS"),
-            ]),
             "mjLROpt" => t.extend([
                 impl_default(&x.ident, "mj_defaultLROpt"),
             ]),
@@ -47,43 +30,6 @@ pub fn traits_layer(binding: &Binding, raw_mod_path: &str) -> ::quote::__private
             ]),
             "mjVisual" => t.extend([
                 impl_default(&x.ident, "mj_defaultVisual"),
-            ]),
-            "mjModel" => t.extend([
-                impl_drop(&x.ident, "mj_deleteModel"),
-                ::quote::quote! {
-                    impl ::core::clone::Clone for #raw_mod_path::mjModel {
-                        fn clone(&self) -> Self {
-                            let mut mu = ::core::mem::MaybeUninit::<Self>;
-                            unsafe {
-                                TODO (mj_copyModel)
-                                mu.assume_init()
-                            }
-                        }
-                    }
-                }
-            ]),
-            "mjData" => t.extend([
-                impl_drop(&x.ident, "mj_deleteData"),
-            ]),
-            "mjSpec" => t.extend([
-                impl_drop(&x.ident, "mj_deleteSpec"),
-                ::quote::quote! {
-                    impl ::core::clone::Clone for #raw_mod_path::mjSpec {
-                        fn clone(&self) -> Self {
-                            let mut mu = ::core::mem::MaybeUninit::<Self>;
-                            unsafe {
-                                TODO (mj_copySpec)
-                                mu.assume_init()
-                            }
-                        }
-                    }
-                }
-            ]),
-            "mjvScene" => t.extend([
-                impl_drop(&x.ident, "mjv_freeScene"),
-            ]),
-            "mjrContext" => t.extend([
-                impl_drop(&x.ident, "mjr_freeContext"),
             ]),
             _ => ()
         }
