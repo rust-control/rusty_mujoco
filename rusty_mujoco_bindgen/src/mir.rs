@@ -1,6 +1,51 @@
-pub struct Mir(Vec<Item>);
+pub struct Mir(Vec<MirItem>);
+impl Mir {
+    pub fn iter(&self) -> impl Iterator<Item = &MirItem> {
+        self.0.iter()
+    }
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut MirItem> {
+        self.0.iter_mut()
+    }
 
-pub enum Item {
+    pub fn remove(&mut self, pred: impl Fn(&MirItem) -> bool) -> &mut Self {
+        if !self.0.is_empty() {
+            // Order-storing removal.
+            let mut i = self.0.len() - 1;
+            loop {
+                if pred(&self.0[i]) {
+                    self.0.remove(i);
+                }
+                if i == 0 {
+                    break;
+                } else {
+                    i -= 1;
+                }
+            }
+        }
+        self
+    }
+
+    pub fn insert_after(&mut self, pred: impl Fn(&MirItem) -> bool, new: MirItem) -> &mut Self {
+        let index = self.iter().position(pred).unwrap_or(self.0.len());
+        self.0.insert(index, new);
+        self
+    }
+
+    pub fn insert_last(&mut self, new: MirItem) -> &mut Self {
+        self.0.push(new);
+        self
+    }
+}
+impl std::fmt::Display for Mir {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for mi in self.iter() {
+            mi.fmt(f)?;
+        }
+        Ok(())
+    }
+}
+
+pub enum MirItem {
     Const {
         doc: Option<Doc>,
         name: Ident,
@@ -14,13 +59,13 @@ pub enum Item {
     },
     Struct {
         doc: Option<Doc>,
-        derives: Option<Vec<Type>>,
+        derives: Option<Vec<Ident>>,
         name: Ident,
         fields: Vec<StructField>,
     },
     Enum {
         doc: Option<Doc>,
-        derives: Option<Vec<Type>>,
+        derives: Option<Vec<Ident>>,
         name: Ident,
         internal_type: Type,
         variants: Vec<EnumVariant>,
@@ -28,7 +73,7 @@ pub enum Item {
     },
     Union {
         doc: Option<Doc>,
-        derives: Option<Vec<Type>>,
+        derives: Option<Vec<Ident>>,
         name: Ident,
         fields: Vec<StructField>,
     },
@@ -43,14 +88,103 @@ pub enum Item {
         args: Vec<(Ident, Type)>,
         ret: Option<Type>,
     },
+    Fn {
+        doc: Option<Doc>,
+        name: Ident,
+        args: Vec<(Ident, Type)>,
+        ret: Option<Type>,
+        body: String,
+    }
+}
+impl std::fmt::Display for MirItem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        macro_rules! write_doc_if_some {
+            ($f:expr, $doc:expr) => {
+                if let Some(doc) = $doc {
+                    write!($f, "{doc}")?;
+                }
+            };
+        }
+        macro_rules! write_derives_if_some {
+            ($f:expr, $derives:expr) => {
+                if let Some(derives) = $derives {
+                    write!($f, "#[")?;
+                    for d in derives {
+                        write!($f, "{d},")?;
+                    }
+                    write!($f, "]")?;
+                }
+            };
+        }
+        match self {
+            Self::Const { doc, name, ty, value } => {
+                write_doc_if_some!(f, doc);
+                write!(f, "pub const {name}: {ty} = {value};")?;
+            }
+            Self::TypeAlias { doc, name, original_type } => {
+                write_doc_if_some!(f, doc);
+                write!(f, "pub type {name} = {original_type};")?;
+            }
+            Self::Struct { doc, derives, name, fields } => {
+                write_doc_if_some!(f, doc);
+                write_derives_if_some!(f, derives);
+                write!(f, "pub struct {name} {{")?;
+                for f in fields {
+                    write!(f, "{f}")?;
+                }
+                write!(f, "}}\n")?;
+            }
+            Self::Enum { doc, derives, name, internal_type, variants, bitflag_impls } => {
+                write_doc_if_some!(f, doc);
+                write_derives_if_some!(f, derives);
+                write!(f, "#[repr(C)] pub struct {name}({internal_type});")?;
+                write!(f, "impl {name} {{")?;
+                for v in variants {
+                    write!(f, "{v}")?;
+                }
+                write!(f, "}}")?;
+                for bi in bitflag_impls.iter().flatten() {
+                    write!(f, "{bi}")?;
+                }
+            }
+            Self::Union { doc, derives, name, fields } => {
+                write_doc_if_some!(f, doc);
+                write_derives_if_some!(f, derives);
+                write!(f, "#[repr(C)] pub union {name} {{")?;
+                for f in fields {
+                    write!(f, "{f}")?;
+                }
+                write!(f, "}}")?;
+            }
+            Self::ExternStatic { name, .. } => {
+                unreachable!("extern static {name} was unexpectedly requested Display")
+            }
+            Self::ExternFn { name, .. } => {
+                unreachable!("extern fn {name} was unexpectedlt requested Display")
+            }
+            Self::Fn { doc, name, args, ret, body } => {
+                write_doc_if_some!(f, doc);
+                write!(f, "pub fn {name}(")?;
+                for (n, ty) in args {
+                    write!(f, "{n}: {ty},")?;
+                }
+                write!(f, ")")?;
+                if let Some(ret) = ret {
+                    write!(f, "-> {ret}")?;
+                }
+                write!(f, "{{ {body} }}")?;
+            }
+        }
+        Ok(())
+    }
 }
 
 pub struct Ident(String);
 impl Ident {
     fn new(raw: impl Into<String>) -> Option<Self> {
         let raw = raw.into();
-        raw.chars()
-            .all(|c| matches!(c, 'a'..='z' | 'A'..='Z' | '_'))
+        (raw.chars().all(|c| matches!(c, '0'..='9' | 'a'..='z' | 'A'..='Z' | '_'))
+            && !raw.starts_with(|c| matches!(c, '0'..='9')))
             .then_some(Self(raw))
     }
     fn hir_convert(syn_ident: ::syn::Ident) -> Self {
@@ -66,6 +200,11 @@ impl std::ops::Deref for Ident {
 impl<S: AsRef<str>> PartialEq<S> for Ident {
     fn eq(&self, other: &S) -> bool {
         &self.0 == other.as_ref()
+    }
+}
+impl std::fmt::Display for Ident {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
     }
 }
 
@@ -226,6 +365,11 @@ impl Doc {
         let slice_size_note = SliceLenNote::extract(&text);
         let nullable_note = NullableNote::extract(&text);
         Some(Self { text, slicelen_note: slice_size_note, nullable_note })
+    }
+}
+impl std::fmt::Display for Doc {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "#[doc = {}]", self.text)
     }
 }
 
