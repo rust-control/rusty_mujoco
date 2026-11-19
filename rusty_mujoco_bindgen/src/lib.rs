@@ -1,7 +1,8 @@
 mod binding;
 mod layers;
-#[allow(unused /* embedded in binding file */)]
-mod cwrappers;
+mod wrappers;
+mod hir;
+mod mir;
 
 pub fn bindgen(
     include_dir: impl AsRef<std::path::Path>,
