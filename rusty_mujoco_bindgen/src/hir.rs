@@ -27,7 +27,7 @@ impl Hir {
 
 #[derive(Default)]
 pub struct HirGenOptions {
-    pub heap_types: &'static [&'static str],
+    pub heap_structs: &'static [&'static str],
     pub constify_mjn_variants: bool,
 }
 
@@ -93,9 +93,9 @@ impl Hir {
             .merge_extern_blocks(true)
             .allowlist_function("_?mj.*")
             .allowlist_var("_?mj.*");
-        if !options.heap_types.is_empty() {
+        if !options.heap_structs.is_empty() {
             builder = builder
-                .no_copy(format!("({})_?", options.heap_types.join("|")));
+                .no_copy(format!("({})_?", options.heap_structs.join("|")));
         }
         if options.constify_mjn_variants {
             builder = builder
