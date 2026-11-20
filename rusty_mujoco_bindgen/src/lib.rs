@@ -3,6 +3,8 @@ mod layers;
 mod wrappers;
 mod hir;
 mod mir;
+mod lower;
+mod util;
 
 pub fn bindgen(
     include_dir: impl AsRef<std::path::Path>,

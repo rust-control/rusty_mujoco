@@ -8,20 +8,7 @@ impl Mir {
     }
 
     pub fn remove(&mut self, pred: impl Fn(&MirItem) -> bool) -> &mut Self {
-        if !self.0.is_empty() {
-            // Order-storing removal.
-            let mut i = self.0.len() - 1;
-            loop {
-                if pred(&self.0[i]) {
-                    self.0.remove(i);
-                }
-                if i == 0 {
-                    break;
-                } else {
-                    i -= 1;
-                }
-            }
-        }
+        crate::util::order_storing_remove_all(&mut self.0, pred);
         self
     }
 
@@ -129,8 +116,8 @@ impl std::fmt::Display for MirItem {
                 write_doc_if_some!(f, doc);
                 write_derives_if_some!(f, derives);
                 write!(f, "pub struct {name} {{")?;
-                for f in fields {
-                    write!(f, "{f}")?;
+                for field in fields {
+                    write!(f, "{field}")?;
                 }
                 write!(f, "}}\n")?;
             }
@@ -151,16 +138,26 @@ impl std::fmt::Display for MirItem {
                 write_doc_if_some!(f, doc);
                 write_derives_if_some!(f, derives);
                 write!(f, "#[repr(C)] pub union {name} {{")?;
-                for f in fields {
-                    write!(f, "{f}")?;
+                for field in fields {
+                    write!(f, "{field}")?;
                 }
                 write!(f, "}}")?;
             }
-            Self::ExternStatic { name, .. } => {
-                unreachable!("extern static {name} was unexpectedly requested Display")
+            Self::ExternStatic { doc, name, ty } => {
+                write_doc_if_some!(f, doc);
+                write!(f, "static mut {name}: {ty};")?;
             }
-            Self::ExternFn { name, .. } => {
-                unreachable!("extern fn {name} was unexpectedlt requested Display")
+            Self::ExternFn { doc, name, args, ret } => {
+                write_doc_if_some!(f, doc);
+                write!(f, "fn {name}(")?;
+                for (n, ty) in args {
+                    write!(f, "{n}: {ty},")?;
+                }
+                write!(f, ")")?;
+                if let Some(ret) = ret {
+                    write!(f, "-> {ret}")?;
+                }
+                write!(f, ";")?;
             }
             Self::Fn { doc, name, args, ret, body } => {
                 write_doc_if_some!(f, doc);
@@ -213,7 +210,6 @@ pub enum Type {
     DoubleArray { elem: PtrableBaseType, leni: usize, leno: usize },
     PtrOfArray { mutable: bool, elem: PtrableBaseType, len: usize },
     OptionFnPtr {
-        doc: Option<Doc>,
         args: Vec<(Ident, PtrableBaseType)>,
         ret: Option<Box<PtrableBaseType>>,
     },
@@ -268,12 +264,10 @@ impl Type {
                     ::syn::GenericArgument::Type(::syn::Type::FnPtr(::syn::TypeFnPtr {
                         unsafety: Some(_),
                         abi: Some(_),
-                        attrs,
                         inputs,
                         output,
                         ..
                     })) => Some(Self::OptionFnPtr {
-                        doc: Doc::hir_extract(&attrs),
                         args: inputs
                             .iter()
                             .map(|na| Some((
@@ -342,6 +336,68 @@ impl BaseType {
         }
     }
 }
+impl std::fmt::Display for Type {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SingleArray { elem, len } => {
+                write!(f, "[{elem}; {len}]")?;
+            }
+            Self::DoubleArray { elem, leni, leno } => {
+                write!(f, "[[{elem}; {leni}]; {leno}]")?;
+            }
+            Self::PtrOfArray { mutable, elem, len } => {
+                write!(f, "*{} [{elem}; {len}]", if *mutable {"mut"} else {"const"})?;
+            }
+            Self::OptionFnPtr { args, ret } => {
+                write!(f, "::core::option::Option<unsafe extern \"C\" fn(")?;
+                for (n, t) in args {
+                    write!(f, "{n}: {t},")?;
+                }
+                write!(f, ")")?;
+                if let Some(ret) = ret {
+                    write!(f, " -> {ret}")?;
+                }
+            }
+            Self::PtrableBase(pb) => pb.fmt(f)?
+        }
+        Ok(())
+    }
+}
+impl std::fmt::Display for PtrableBaseType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SinglePtr { mutable, elem } => write!(
+                f,
+                "*{} {elem}",
+                if *mutable {"mut"} else {"const"}
+            ),
+            Self::DoublePtr { muto, muti, elem } => write!(
+                f,
+                "*{} *{} {elem}",
+                if *muto {"mut"} else {"const"},
+                if *muti {"mut"} else {"const"}
+            ),
+            Self::Base(b) => b.fmt(f)
+        }
+    }
+}
+impl std::fmt::Display for BaseType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::CInt => write!(f, "::core::ffi::c_char"),
+            Self::CUint => write!(f, "::core::ffi::c_uint"),
+            Self::CVoid => write!(f, "::core::ffi::c_void"),
+            Self::CChar => write!(f, "::core::ffi::c_char"),
+            Self::Normal { path, name } => {
+                for s in path {
+                    write!(f, "{s}::")?;
+                }
+                write!(f, "{name}")?;
+                Ok(())
+            }
+        }
+    }
+}
 
 pub struct Doc {
     text: String,
@@ -369,7 +425,7 @@ impl Doc {
 }
 impl std::fmt::Display for Doc {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "#[doc = {}]", self.text)
+        write!(f, "#[doc = \"{}\"]", self.text)
     }
 }
 
@@ -425,11 +481,25 @@ impl std::str::FromStr for NullableNote {
 }
 
 pub struct Expr(String);
+impl std::fmt::Display for Expr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
 
 pub struct StructField {
     doc: Option<Doc>,
     name: Ident,
     ty: Type,
+}
+impl std::fmt::Display for StructField {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(doc) = &self.doc {
+            write!(f, "{doc}")?;
+        }
+        write!(f, "{}: {},", self.name, self.ty)?;
+        Ok(())
+    }
 }
 
 pub struct EnumVariant {
@@ -437,4 +507,12 @@ pub struct EnumVariant {
     name: Ident,
     repr: ::core::ffi::c_int,
 }
-
+impl std::fmt::Display for EnumVariant {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(doc) = &self.doc {
+            write!(f, "{doc}")?;
+        }
+        write!(f, "pub const {}: Self = Self({});", self.name, self.repr)?;
+        Ok(())
+    }
+}
