@@ -23,9 +23,6 @@ fn main() {
         }
     }
     println!("cargo:rustc-link-lib=mujoco");
-
-    #[cfg(feature = "bindgen")]
-    ::rusty_mujoco_bindgen::bindgen();
 }
 
 fn probe_mujoco_lib_with_libdir(libdir: Option<&std::path::Path>) -> bool {

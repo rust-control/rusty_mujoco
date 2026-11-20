@@ -13,12 +13,7 @@ keywords      = ["mujoco", "rl", "ml", "physics", "robotics"]
 categories    = ["api-bindings", "science::robotics", "simulation"]
 
 [build-dependencies]
-rusty_mujoco_bindgen = { optional = true, version = "0.1", path = "../rusty_mujoco_bindgen" }
 cc = { version = "=1.11.1" }
 
 [dev-dependencies]
 glfw = "0.60"
-
-[features]
-# run rusty_mujoco_bindgen at build time, instead of using pre-generated bindgen.rs
-bindgen = ["dep:rusty_mujoco_bindgen"]
