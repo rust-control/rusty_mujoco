@@ -69,6 +69,46 @@ impl ExternalCommands {
     }
 }
 
+struct Binding {
+    mir: crate::mir::Mir,
+    policies: Vec<Box<dyn BindingPolicy>>,
+}
+impl std::ops::Deref for Binding {
+    type Target = crate::mir::Mir;
+    fn deref(&self) -> &Self::Target {
+        &self.mir
+    }
+}
+impl std::ops::DerefMut for Binding {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.mir
+    }
+}
+
+trait BindingPolicy: 'static {
+    fn dependencies(&self) -> Vec<std::any::TypeId>;
+    fn apply(&self, mir: &mut crate::mir::Mir);
+}
+impl Binding {
+    fn new(mir: crate::mir::Mir) -> Self {
+        Self { mir, policies: vec![] }
+    }
+
+    fn with_policy(mut self, policy: impl BindingPolicy) -> Self {
+        self.policies.push(Box::new(policy));
+        self
+    }
+
+    fn generate(mut self, file: impl AsRef<std::path::Path>) -> std::io::Result<()> {
+        /*
+         * Sort policies to resolve dependencies releations.
+         * If it's impossible, return Err().
+         */
+        self.policies.iter().for_each(|p| p.apply(&mut self.mir));
+        self.mir.finalize(file)
+    }
+}
+
 fn main() -> std::io::Result<()> {
     let args = Args::from_raw(std::env::args()).inspect_err(|e| {
         eprintln!("{e}");
@@ -132,7 +172,12 @@ fn main() -> std::io::Result<()> {
 
     let mir = crate::mir::Mir::hir_convert(hir)?;
 
-    mir.finalize(&args.output_file_path)?;
+    Binding::new(mir)
+        /*
+        .with_policy(...)
+        ...
+         */
+        .generate(&args.output_file_path)?;
 
     match &mut excs.rustfmt {
         None => eprintln!(
