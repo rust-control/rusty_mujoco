@@ -130,7 +130,7 @@ fn main() -> std::io::Result<()> {
         }
     )?;
 
-    let mir = crate::mir::Mir::hir_convert(hir);
+    let mir = crate::mir::Mir::hir_convert(hir)?;
 
     mir.finalize(&args.output_file_path)?;
 

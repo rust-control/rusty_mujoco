@@ -26,4 +26,4 @@ Please introduce Nix and  then`nix develop` would be enough for most development
 
 3. <rust> Bump the crate version in `Cargo.toml`. Versioning rule: basically sync with upstream version, and add patch suffix for binding-specific updates.
 
-4. <rust> Run `cargo run -p rusty_mujoco_bindgen` at repository top. Basically this should complete a version-up. If this omit errors, submit an GitHub Issue. (and then coding agents should stop working and report it to people)
+4. <rust> Run `cargo run -p rusty_mujoco_bindgen` at repository top. This SHOULD complete a version-up. If not, it means a bug, submit an GitHub Issue. (And then coding agents should stop working and report it to human)

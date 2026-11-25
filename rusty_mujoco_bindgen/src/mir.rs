@@ -46,21 +46,21 @@ pub enum MirItem {
     },
     Struct {
         doc: Option<Doc>,
-        derives: Option<Vec<Ident>>,
+        derive: Option<Derive>,
         name: Ident,
         fields: Vec<StructField>,
     },
     Enum {
         doc: Option<Doc>,
-        derives: Option<Vec<Ident>>,
+        derive: Option<Derive>,
         name: Ident,
         internal_type: Type,
         variants: Vec<EnumVariant>,
-        bitflag_impls: Option<[String; 4]>,
+        bitflag_impls: Option<Box<[String; 4]>>,
     },
     Union {
         doc: Option<Doc>,
-        derives: Option<Vec<Ident>>,
+        derive: Option<Derive>,
         name: Ident,
         fields: Vec<StructField>,
     },
@@ -86,45 +86,36 @@ pub enum MirItem {
 }
 impl std::fmt::Display for MirItem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        macro_rules! write_doc_if_some {
-            ($f:expr, $doc:expr) => {
-                if let Some(doc) = $doc {
-                    write!($f, "{doc}")?;
-                }
-            };
-        }
-        macro_rules! write_derives_if_some {
-            ($f:expr, $derives:expr) => {
-                if let Some(derives) = $derives {
-                    write!($f, "#[")?;
-                    for d in derives {
-                        write!($f, "{d},")?;
-                    }
-                    write!($f, "]")?;
+        macro_rules! write_if_some {
+            ($f:expr, $item:expr) => {
+                if let Some(item) = $item {
+                    write!($f, "{item}")
+                } else {
+                    Ok(())
                 }
             };
         }
         match self {
             Self::Const { doc, name, ty, value } => {
-                write_doc_if_some!(f, doc);
+                write_if_some!(f, doc)?;
                 write!(f, "pub const {name}: {ty} = {value};")?;
             }
             Self::TypeAlias { doc, name, original_type } => {
-                write_doc_if_some!(f, doc);
+                write_if_some!(f, doc)?;
                 write!(f, "pub type {name} = {original_type};")?;
             }
-            Self::Struct { doc, derives, name, fields } => {
-                write_doc_if_some!(f, doc);
-                write_derives_if_some!(f, derives);
+            Self::Struct { doc, derive, name, fields } => {
+                write_if_some!(f, doc)?;
+                write_if_some!(f, derive)?;
                 write!(f, "pub struct {name} {{")?;
                 for field in fields {
                     write!(f, "{field}")?;
                 }
                 write!(f, "}}\n")?;
             }
-            Self::Enum { doc, derives, name, internal_type, variants, bitflag_impls } => {
-                write_doc_if_some!(f, doc);
-                write_derives_if_some!(f, derives);
+            Self::Enum { doc, derive, name, internal_type, variants, bitflag_impls } => {
+                write_if_some!(f, doc)?;
+                write_if_some!(f, derive)?;
                 write!(f, "#[repr(C)] pub struct {name}({internal_type});")?;
                 write!(f, "impl {name} {{")?;
                 for v in variants {
@@ -135,9 +126,9 @@ impl std::fmt::Display for MirItem {
                     write!(f, "{bi}")?;
                 }
             }
-            Self::Union { doc, derives, name, fields } => {
-                write_doc_if_some!(f, doc);
-                write_derives_if_some!(f, derives);
+            Self::Union { doc, derive, name, fields } => {
+                write_if_some!(f, doc)?;
+                write_if_some!(f, derive)?;
                 write!(f, "#[repr(C)] pub union {name} {{")?;
                 for field in fields {
                     write!(f, "{field}")?;
@@ -145,11 +136,11 @@ impl std::fmt::Display for MirItem {
                 write!(f, "}}")?;
             }
             Self::ExternStatic { doc, name, ty } => {
-                write_doc_if_some!(f, doc);
+                write_if_some!(f, doc)?;
                 write!(f, "static mut {name}: {ty};")?;
             }
             Self::ExternFn { doc, name, args, ret } => {
-                write_doc_if_some!(f, doc);
+                write_if_some!(f, doc)?;
                 write!(f, "fn {name}(")?;
                 for (n, ty) in args {
                     write!(f, "{n}: {ty},")?;
@@ -161,7 +152,7 @@ impl std::fmt::Display for MirItem {
                 write!(f, ";")?;
             }
             Self::Fn { doc, name, args, ret, body } => {
-                write_doc_if_some!(f, doc);
+                write_if_some!(f, doc)?;
                 write!(f, "pub fn {name}(")?;
                 for (n, ty) in args {
                     write!(f, "{n}: {ty},")?;
@@ -230,31 +221,34 @@ pub enum BaseType {
     Normal { path: Vec<Ident>, name: Ident }
 }
 impl Type {
-    fn hir_convert(hir_ty: &::syn::Type) -> Option<Self> {
-        let parse_len = |syn_expr: &syn::Expr| -> Option<usize> {
-            match syn_expr {
+    fn hir_convert(hir_ty: ::syn::Type) -> std::io::Result<Self> {
+        let parse_len = |syn_expr: &syn::Expr| -> std::io::Result<usize> {
+            (match syn_expr {
                 ::syn::Expr::Lit(::syn::ExprLit { lit: ::syn::Lit::Int(i), .. })
                     => i.base10_parse().ok(),
                 _ => None
-            }
+            }).ok_or_else(|| std::io::Error::other(format!(
+                "invalid HIR expression as length: `{}`",
+                ::quote::ToTokens::to_token_stream(&syn_expr)
+            )))
         };
-        match hir_ty {
+        match &hir_ty {
             ::syn::Type::Ptr(::syn::TypePtr { mutability, elem, .. }) => match &**elem {
-                ::syn::Type::Array(::syn::TypeArray { elem, len, .. }) => Some(Self::PtrOfArray {
+                ::syn::Type::Array(::syn::TypeArray { elem, len, .. }) => Ok(Self::PtrOfArray {
                     mutable: matches!(mutability, ::syn::PointerMutability::Mut(_)),
-                    elem: PtrableBaseType::hir_convert(elem)?,
+                    elem: PtrableBaseType::hir_convert(&**elem)?,
                     len: parse_len(len)?,
                 }),
-                _ => PtrableBaseType::hir_convert(hir_ty).map(Self::PtrableBase)
+                _ => PtrableBaseType::hir_convert(&hir_ty).map(Self::PtrableBase)
             },
             ::syn::Type::Array(::syn::TypeArray { elem, len, .. }) => match &**elem {
-                ::syn::Type::Array(::syn::TypeArray { elem, len: leni, .. }) => Some(Self::DoubleArray {
-                    elem: PtrableBaseType::hir_convert(elem)?,
+                ::syn::Type::Array(::syn::TypeArray { elem, len: leni, .. }) => Ok(Self::DoubleArray {
+                    elem: PtrableBaseType::hir_convert(&**elem)?,
                     leni: parse_len(leni)?,
                     leno: parse_len(len)?,
                 }),
-                _ => Some(Self::SingleArray {
-                    elem: PtrableBaseType::hir_convert(&*elem)?,
+                _ => Ok(Self::SingleArray {
+                    elem: PtrableBaseType::hir_convert(&**elem)?,
                     len: parse_len(len)?,
                 }),
             },
@@ -269,39 +263,45 @@ impl Type {
                         inputs,
                         output,
                         ..
-                    })) => Some(Self::OptionFnPtr {
+                    })) => Ok(Self::OptionFnPtr {
                         args: inputs
                             .iter()
-                            .map(|na| Some((
+                            .map(|na| Ok::<_, std::io::Error>((
                                 Ident::hir_convert(na.name.as_ref().expect("arg name in fnptr").0.clone()),
                                 PtrableBaseType::hir_convert(&na.ty)?
                             )))
-                            .collect::<Option<Vec<_>>>()?,
+                            .collect::<Result<Vec<_>, _>>()?,
                         ret: match output {
                             ::syn::ReturnType::Default => None,
                             ::syn::ReturnType::Type(_, t) => Some(Box::new(PtrableBaseType::hir_convert(&**t)?)),
                         }
                     }),
-                    _ => None
+                    x => Err(std::io::Error::other(format!(
+                        "invalid HIR type args in path tail: `{}`",
+                        ::quote::ToTokens::to_token_stream(x)
+                    )))
                 },
-                _ => None
+                x => Err(std::io::Error::other(format!(
+                    "invalid HIR path segments: `{}`",
+                    ::quote::ToTokens::to_token_stream(x)
+                )))
             },
-            _ => PtrableBaseType::hir_convert(hir_ty).map(Self::PtrableBase)
+            _ => PtrableBaseType::hir_convert(&hir_ty).map(Self::PtrableBase)
         }
     }
 }
 impl PtrableBaseType {
-    fn hir_convert(hir_ty: &::syn::Type) -> Option<Self> {
+    fn hir_convert(hir_ty: &::syn::Type) -> std::io::Result<Self> {
         match hir_ty {
             ::syn::Type::Ptr(::syn::TypePtr { mutability, elem, .. }) => match &**elem {
-                ::syn::Type::Ptr(::syn::TypePtr { mutability: muti, elem, .. }) => Some(Self::DoublePtr {
+                ::syn::Type::Ptr(::syn::TypePtr { mutability: muti, elem, .. }) => Ok(Self::DoublePtr {
                     muto: matches!(mutability, ::syn::PointerMutability::Mut(_)),
                     muti: matches!(muti, ::syn::PointerMutability::Mut(_)),
-                    elem: BaseType::hir_convert(elem)?,
+                    elem: BaseType::hir_convert(&**elem)?,
                 }),
-                _ => Some(Self::SinglePtr {
+                _ => Ok(Self::SinglePtr {
                     mutable: matches!(mutability, ::syn::PointerMutability::Mut(_)),
-                    elem: BaseType::hir_convert(elem)?,
+                    elem: BaseType::hir_convert(&**elem)?,
                 })
             },
             _ => BaseType::hir_convert(hir_ty).map(Self::Base)
@@ -309,32 +309,39 @@ impl PtrableBaseType {
     }
 }
 impl BaseType {
-    fn hir_convert(hir_ty: &::syn::Type) -> Option<Self> {
+    fn hir_convert(hir_ty: &::syn::Type) -> std::io::Result<Self> {
         macro_rules! type_eq {
             ($t:ident, $ty:ty) => {{
                 let t: ::syn::Type = ::syn::parse_quote!($ty); $t == &t
             }};
         }
         if type_eq!(hir_ty, ::core::ffi::c_int) {
-            Some(Self::CInt)
+            Ok(Self::CInt)
         } else if type_eq!(hir_ty, ::core::ffi::c_uint) {
-            Some(Self::CUint)
+            Ok(Self::CUint)
         } else if type_eq!(hir_ty, ::core::ffi::c_void) {
-            Some(Self::CVoid)
+            Ok(Self::CVoid)
         } else {
             let ::syn::Type::Path(::syn::TypePath { path, .. }) = hir_ty else {
-                return None;
+                return Err(std::io::Error::other(format!(
+                    "unexpected HIR type for BaseType: `{}`",
+                    ::quote::ToTokens::to_token_stream(&hir_ty)
+                )));
             };
             let mut path = path.segments.iter();
             let name = {
                 let last = path.next_back().unwrap();
                 matches!(last.arguments, ::syn::PathArguments::None)
                     .then_some(Ident::hir_convert(last.ident.clone()))
-            }?;
+                    .ok_or_else(|| std::io::Error::other(format!(
+                        "invalid HIR path tail as identifier: `{}`",
+                        ::quote::ToTokens::to_token_stream(last)
+                    )))?
+            };
             let path = path
                 .map(|s| Ident::hir_convert(s.ident.clone()))
                 .collect();
-            Some(Self::Normal { path, name })
+            Ok(Self::Normal { path, name })
         }
     }
 }
@@ -398,6 +405,33 @@ impl std::fmt::Display for BaseType {
                 Ok(())
             }
         }
+    }
+}
+
+pub struct Derive {
+    traits: Vec<Ident>,
+}
+impl Derive {
+    fn hir_extract(attrs: &[::syn::Attribute]) -> Option<Self> {
+        let trait_names_ts = attrs
+            .iter()
+            .find_map(|a| a
+                .meta
+                .require_list()
+                .ok()
+                .and_then(|ls| (ls.path == ::syn::parse_quote!(derive)).then_some(&ls.tokens))
+            )?;
+        trait_names_ts
+            .to_string()
+            .split(',')
+            .map(|s| ::syn::parse_str::<::syn::Ident>(s).map(Ident::hir_convert).ok())
+            .collect::<Option<Vec<Ident>>>()
+            .map(|traits| Self { traits })
+    }
+}
+impl std::fmt::Display for Derive {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "#[derive({})]", self.traits.iter().map(|i| &**i).collect::<Vec<_>>().join(", "))
     }
 }
 
@@ -486,6 +520,28 @@ impl std::str::FromStr for NullableNote {
 }
 
 pub struct Expr(String);
+impl Expr {
+    pub unsafe fn new_unchecked(raw: impl Into<String>) -> Self {
+        Self(raw.into())
+    }
+
+    pub fn hir_convert(hir_expr: ::syn::Expr) -> Self {
+        use ::quote::ToTokens;
+        // SAFETY: ::syn::Expr becomes a valid Rust expression string.
+        unsafe { Self::new_unchecked(hir_expr.into_token_stream().to_string()) }
+    }
+}
+impl std::ops::Deref for Expr {
+    type Target = str;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl std::ops::DerefMut for Expr {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
 impl std::fmt::Display for Expr {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
@@ -497,6 +553,20 @@ pub struct StructField {
     pub vis: Vis,
     pub name: Ident,
     pub ty: Type,
+}
+impl StructField {
+    fn hir_collect(hir_field: ::syn::FieldsNamed) -> std::io::Result<Vec<Self>> {
+        hir_field
+            .named
+            .into_iter()
+            .map(|f| Ok(Self {
+                doc: Doc::hir_extract(&f.attrs),
+                vis: Vis::hir_convert(f.vis),
+                name: Ident::hir_convert(f.ident.unwrap()),
+                ty: Type::hir_convert(f.ty)?,
+            }))
+            .collect()
+    }
 }
 impl std::fmt::Display for StructField {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -511,13 +581,28 @@ impl std::fmt::Display for StructField {
 pub enum Vis {
     Pub,
     PubCrate,
+    PubSuper,
     Private,
+}
+impl Vis {
+    fn hir_convert(hir_vis: ::syn::Visibility) -> Self {
+        match hir_vis {
+            ::syn::Visibility::Public(_) => Self::Pub,
+            ::syn::Visibility::Inherited => Self::Private,
+            ::syn::Visibility::Restricted(x) => match x.path.get_ident().map(::syn::Ident::to_string).as_deref() {
+                Some("crate") => Self::PubCrate,
+                Some("super") => Self::PubSuper,
+                x => panic!("invalid HIR visibility format: `pub({})`", x.unwrap_or(""))
+            }
+        }
+    }
 }
 impl std::fmt::Display for Vis {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Pub => "pub",
             Self::PubCrate => "pub(crate)",
+            Self::PubSuper => "pub(super)",
             Self::Private => "",
         })
     }
@@ -527,6 +612,77 @@ pub struct EnumVariant {
     pub doc: Option<Doc>,
     pub name: Ident,
     pub repr: ::core::ffi::c_int,
+}
+impl EnumVariant {
+    fn hir_collect_for(
+        hir_target_ident: &::syn::Ident,
+        hir_variants_impl: ::syn::ItemImpl,
+    ) -> std::io::Result<Vec<Self>> {
+        use ::quote::ToTokens;
+
+        if *hir_variants_impl.self_ty != ::syn::parse2(hir_target_ident.to_token_stream())
+            .map_err(|_| std::io::Error::other(format!("invalid HIR impl target: `{hir_target_ident}`")))?
+        {
+            return Err(std::io::Error::other(format!(
+                "EnumVariant target type mismatch: `{hir_target_ident}` vs `{}`",
+                hir_variants_impl.self_ty.to_token_stream()
+            )));
+        } else if let Some(trait_) = &hir_variants_impl.trait_ {
+            return Err(std::io::Error::other(format!(
+                "EnumVariant impl is unexpectedly a trait impl: `{}`",
+                trait_.0.to_token_stream()
+            )));
+        }
+
+        let mut variants = Vec::with_capacity(hir_variants_impl.items.len());
+        for v in hir_variants_impl.items {
+            if let ::syn::ImplItem::Const(c) = v && !c.ident.to_string().starts_with("mjN") {
+                if c.ty != *hir_variants_impl.self_ty {
+                    return Err(std::io::Error::other(format!(
+                        "unexpected associated const in `impl {hir_target_ident}`: `{}`",
+                        c.to_token_stream()
+                    )));
+                }
+                variants.push(Self {
+                    doc: Doc::hir_extract(&c.attrs),
+                    name: Ident::hir_convert(c.ident),
+                    repr: match c.expr {
+                        ::syn::Expr::Call(::syn::ExprCall {
+                            func,
+                            args,
+                            ..
+                        }) if func.to_token_stream().to_string() == c.ty.to_token_stream().to_string()
+                            && args.len() == 1 => {
+                            match args.into_iter().next() {
+                                Some(::syn::Expr::Lit(::syn::ExprLit { lit: ::syn::Lit::Int(x), .. }))
+                                    => x.base10_parse::<::core::ffi::c_int>().unwrap(),
+                                Some(::syn::Expr::Unary(::syn::ExprUnary {
+                                    op: ::syn::UnOp::Neg(_),
+                                    expr,
+                                    ..
+                                })) => match *expr {
+                                    ::syn::Expr::Lit(::syn::ExprLit { lit: ::syn::Lit::Int(x), .. })
+                                        => -x.base10_parse::<::core::ffi::c_int>().unwrap(),
+                                    _ => return Err(std::io::Error::other(format!(
+                                        ""
+                                    )))
+                                }
+                                _ => return Err(std::io::Error::other(format!(
+                                    ""
+                                )))
+                            }
+                        },
+                        x => return Err(std::io::Error::other(format!(
+                            "unexpected associated const value: `{}`",
+                            x.to_token_stream()
+                        )))
+                    }
+
+                });
+            }
+        }
+        Ok(variants)
+    }
 }
 impl std::fmt::Display for EnumVariant {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -583,8 +739,12 @@ impl std::fmt::Display for SelfArg {
 }
 
 impl Mir {
-    pub fn hir_convert(hir: crate::hir::Hir) -> Self {
-        todo!()
+    pub fn hir_convert(hir: crate::hir::Hir) -> std::io::Result<Self> {
+        let mut parsing_stack = Vec::new();
+        hir.into_iter()
+            .map(|i| MirItem::hir_collect_with(&mut parsing_stack, i))
+            .collect::<std::io::Result<Vec<Vec<_>>>>()
+            .map(|vv| Self(vv.into_iter().flatten().collect()))
     }
 
     pub fn finalize(self, file: impl AsRef<std::path::Path>) -> std::io::Result<()> {
@@ -594,5 +754,113 @@ impl Mir {
             std::env::var("CARGO_PKG_VERSION").unwrap()
         ))?;
         Ok(())
+    }
+}
+
+impl MirItem {
+    fn hir_collect_with(parsing_stack: &mut Vec<::syn::Item>, hir_item: ::syn::Item) -> std::io::Result<Vec<Self>> {
+        use ::quote::ToTokens;
+
+        let pop_impl_t = |t: &::syn::Ident, stack: &mut Vec<syn::Item>| -> std::io::Result<::syn::ItemImpl> {
+            match stack.pop() {
+                Some(::syn::Item::Impl(i)) if 
+                    i.trait_.is_none() &&
+                    i.self_ty.to_token_stream().to_string() == t.to_string()
+                => Ok(i),
+                _ => Err(std::io::Error::other(format!("expected `impl {t} {{ ... }}`"))),
+            }
+        };
+        let pop_impl_trait_for_t = |
+            trait_name: &str,
+            t: &::syn::Ident,
+            stack: &mut Vec<syn::Item>
+        | -> std::io::Result<::syn::ItemImpl> {
+            match stack.pop() {
+                Some(::syn::Item::Impl(i)) if 
+                    i.trait_.as_ref().is_some_and(|(p, _)| p.segments.last().unwrap().ident == trait_name) &&
+                    i.self_ty.to_token_stream().to_string() == t.to_string()
+                => Ok(i),
+                _ => Err(std::io::Error::other(format!("expected `impl {trait_name} for {t} {{ ... }}`"))),
+            }
+        };
+
+        match hir_item {
+            ::syn::Item::Const(x) => Ok(vec![Self::Const {
+                doc: Doc::hir_extract(&x.attrs),
+                name: Ident::hir_convert(x.ident),
+                ty: Type::hir_convert(*x.ty)?,
+                value: Expr::hir_convert(*x.expr),
+            }]),
+            ::syn::Item::Type(x) => Ok(vec![Self::TypeAlias {
+                doc: Doc::hir_extract(&x.attrs),
+                name: Ident::hir_convert(x.ident),
+                original_type: Type::hir_convert(*x.ty)?,
+            }]),
+            ::syn::Item::Struct(x) if let ::syn::Fields::Named(f) = x.fields.clone() => Ok(vec![Self::Struct {
+                doc: Doc::hir_extract(&x.attrs),
+                derive: Derive::hir_extract(&x.attrs),
+                name: Ident::hir_convert(x.ident),
+                fields: StructField::hir_collect(f)?,
+            }]),
+            ::syn::Item::Struct(x) if let ::syn::Fields::Unnamed(f) = x.fields.clone() => Ok(vec![Self::Enum {
+                doc: Doc::hir_extract(&x.attrs),
+                derive: Derive::hir_extract(&x.attrs),
+                internal_type: Type::hir_convert(f.unnamed.into_iter().next().unwrap().ty)?,
+                bitflag_impls: parsing_stack
+                    .last()
+                    .is_some_and(|l| matches!(l, ::syn::Item::Impl(::syn::ItemImpl { trait_: Some(_), .. })))
+                    .then(|| std::io::Result::Ok(Box::new([
+                        pop_impl_trait_for_t("BitAndAssign", &x.ident, parsing_stack)?.to_token_stream().to_string(),
+                        pop_impl_trait_for_t("BitAnd", &x.ident, parsing_stack)?.to_token_stream().to_string(),
+                        pop_impl_trait_for_t("BitSubAssign", &x.ident, parsing_stack)?.to_token_stream().to_string(),
+                        pop_impl_trait_for_t("BitSub", &x.ident, parsing_stack)?.to_token_stream().to_string(),
+                    ])))
+                    .transpose()?,
+                variants: EnumVariant::hir_collect_for(
+                    &x.ident,
+                    pop_impl_t(&x.ident, parsing_stack)?
+                )?,
+                name: Ident::hir_convert(x.ident),
+            }]),
+            ::syn::Item::Union(x) => Ok(vec![Self::Union {
+                doc: Doc::hir_extract(&x.attrs),
+                derive: Derive::hir_extract(&x.attrs),
+                name: Ident::hir_convert(x.ident),
+                fields: StructField::hir_collect(x.fields)?,
+            }]),
+            ::syn::Item::ForeignMod(x) if x.unsafety.is_some() && x.abi.name.as_ref().is_some_and(|n| n.value() == "C")
+                => x.items.into_iter().map(|x| match x {
+                    ::syn::ForeignItem::Static(s) => Ok(Self::ExternStatic {
+                        doc: Doc::hir_extract(&s.attrs),
+                        name: Ident::hir_convert(s.ident),
+                        ty: Type::hir_convert(*s.ty)?,
+                    }),
+                    ::syn::ForeignItem::Fn(f) => Ok(Self::ExternFn {
+                        doc: Doc::hir_extract(&f.attrs),
+                        name: Ident::hir_convert(f.sig.ident),
+                        args: f.sig.inputs.into_iter()
+                            .map(|i| match i {
+                                ::syn::FnArg::Typed(::syn::PatType { pat, ty, .. }) => match *pat {
+                                    ::syn::Pat::Ident(::syn::PatIdent { ident, .. }) => Ok((
+                                        Ident::hir_convert(ident),
+                                        Type::hir_convert(*ty)?
+                                    )),
+                                    x => Err(std::io::Error::other(format!("unexpected HIR foreign fn input: `{}`", x.to_token_stream())))
+                                }
+                                ::syn::FnArg::Receiver(x) => Err(std::io::Error::other(format!("unexpected receiver in HIR foreign fn: `{}`", x.to_token_stream())))
+                            })
+                            .collect::<Result<Vec<_>, _>>()?,
+                        ret: match f.sig.output {
+                            ::syn::ReturnType::Default => None,
+                            ::syn::ReturnType::Type(_, t) => Some(Type::hir_convert(*t)?),
+                        },
+                    }),
+                    x => Err(std::io::Error::other(format!("unexpected HIR foreign item: `{}`", x.to_token_stream())))
+                }).collect::<Result<Vec<_>, _>>(),
+            x => {
+                parsing_stack.push(x);
+                Ok(vec![])
+            }
+        }
     }
 }

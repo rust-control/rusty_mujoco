@@ -1,5 +1,13 @@
 pub struct Hir(Vec<::syn::Item>);
 
+impl IntoIterator for Hir {
+    type Item = ::syn::Item;
+    type IntoIter = std::vec::IntoIter<::syn::Item>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
 impl Hir {
     pub fn iter(&self) -> impl Iterator<Item = &::syn::Item> {
         self.0.iter()
