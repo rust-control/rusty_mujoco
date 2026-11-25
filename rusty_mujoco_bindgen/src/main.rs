@@ -1,10 +1,7 @@
-mod binding;
-mod layers;
-mod wrappers;
 mod hir;
 mod mir;
-mod lower;
 mod util;
+mod policy;
 
 struct Args {
     target_version: String,
@@ -73,7 +70,10 @@ impl ExternalCommands {
 }
 
 fn main() -> std::io::Result<()> {
-    let args = Args::from_raw(std::env::args())?;
+    let args = Args::from_raw(std::env::args()).inspect_err(|e| {
+        eprintln!("{e}");
+        eprintln!("{}", Args::HELP_MESSAGE);
+    })?;
     let mut excs = ExternalCommands::establish()?;
 
     let __cleanup = {
